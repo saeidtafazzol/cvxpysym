@@ -34,8 +34,33 @@ def sympy_to_cvxpy(
 
 
 def _sympy_to_cvxpy(expr: Any, context: ConversionContext) -> cp.Expression:
-    if _is_sympy_symbolic_matrix(expr):
-        return _sympy_matrix_to_cvxpy(expr, context)
+    if _is_sympy_matrix_element(expr):
+        row_idx = int(expr.i)
+        col_idx = int(expr.j)
+        parent = expr.parent
+
+        if _is_sympy_matrix_symbol(parent):
+            parent_expr = context.resolve_symbol(parent)
+            if len(parent_expr.shape) == 1:
+                if col_idx != 0:
+                    raise UnsupportedExpressionError(
+                        "Invalid column index for vector-style matrix element."
+                    )
+                return parent_expr[row_idx]
+            return parent_expr[row_idx, col_idx]
+
+        if hasattr(parent, "as_explicit"):
+            scalar_entry = parent.as_explicit()[row_idx, col_idx]
+            return _sympy_to_cvxpy(scalar_entry, context)
+
+        parent_expr = _sympy_to_cvxpy(parent, context)
+        if len(parent_expr.shape) == 1:
+            if col_idx != 0:
+                raise UnsupportedExpressionError(
+                    "Invalid column index for vector-style matrix element."
+                )
+            return parent_expr[row_idx]
+        return parent_expr[row_idx, col_idx]
 
     if _is_sympy_matrix_symbol(expr):
         return context.resolve_symbol(expr)
@@ -72,6 +97,9 @@ def _sympy_to_cvxpy(expr: Any, context: ConversionContext) -> cp.Expression:
 
     if _is_sympy_transpose(expr):
         return _sympy_to_cvxpy(expr.args[0], context).T
+
+    if _is_sympy_symbolic_matrix(expr):
+        return _sympy_matrix_to_cvxpy(expr, context)
 
     if expr.is_Number:
         return cp.Constant(float(expr))
@@ -167,6 +195,13 @@ def _is_sympy_matrix_mul(expr: Any) -> bool:
 
 def _is_sympy_transpose(expr: Any) -> bool:
     return sp is not None and hasattr(sp, "Transpose") and expr.func is sp.Transpose
+
+
+def _is_sympy_matrix_element(expr: Any) -> bool:
+    if sp is None:
+        return False
+    matrix_element_type = getattr(sp.matrices.expressions.matexpr, "MatrixElement", None)
+    return matrix_element_type is not None and isinstance(expr, matrix_element_type)
 
 
 def _sympy_matrix_to_cvxpy(expr: Any, context: ConversionContext) -> cp.Expression:
